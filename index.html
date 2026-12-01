@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Carrozza in 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: full-bleed WebGL scene, a title card top-left, a control rail top-right, flight help bottom-left. One dark look on purpose. */
+:root {
+  --ground: #0a111d;
+  --panel: rgba(11, 19, 33, 0.84);
+  --line: rgba(150, 175, 210, 0.18);
+  --ink: #e7eef8;
+  --muted: #95a6bd;
+  --signal: #ff7a1a;
+  --blue: #3d8bff;
+  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --body: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; margin: 0; }
+[hidden] { display: none !important; }
+body { background: var(--ground); color: var(--ink); font: 14px/1.45 var(--body); overflow: hidden; }
+#view { position: fixed; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#view.drag { cursor: grabbing; }
+.card { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+#title { top: calc(14px + env(safe-area-inset-top, 0px)); left: max(16px, env(safe-area-inset-left, 0px));
+  padding: 14px 18px 14px 16px; max-width: min(400px, calc(100vw - 32px)); border-left: 4px solid var(--signal); }
+#title h1 { margin: 0; font: 600 30px/1.05 var(--display); letter-spacing: 0.01em; text-wrap: balance; }
+#title .sub { margin: 4px 0 10px; color: var(--muted); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.note { margin-top: 10px; font-size: 12px; color: var(--muted); }
+#rail { top: calc(14px + env(safe-area-inset-top, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+  width: 260px; padding: 12px 14px 14px; max-height: calc(100% - 28px); overflow-y: auto; }
+#rail h2 { margin: 12px 0 6px; font: 600 12px/1 var(--body); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+#rail h2:first-child { margin-top: 2px; }
+.views { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+button { font: 500 13px/1.2 var(--body); color: var(--ink); background: rgba(255,255,255,0.05);
+  border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; cursor: pointer; text-align: left; }
+button:hover { background: rgba(255,255,255,0.1); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+button.on { border-color: var(--signal); background: rgba(255,122,26,0.14); }
+button.wide { grid-column: 1 / -1; text-align: center; }
+#vr { border-color: var(--blue); background: rgba(61,139,255,0.18); text-align: center; width: 100%; margin-top: 8px; }
+.layers { display: grid; gap: 4px; }
+.layers label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.slider { display: grid; gap: 2px; margin-top: 6px; font-size: 13px; }
+.slider span { display: flex; justify-content: space-between; color: var(--muted); }
+.slider output { font-family: var(--mono); color: var(--ink); }
+input[type=range] { width: 100%; accent-color: var(--signal); }
+input[type=checkbox] { accent-color: var(--signal); margin: 0; }
+.legend { margin-top: 4px; }
+.legend .bar { height: 10px; border-radius: 3px; background: linear-gradient(90deg, #0d40ff 0%, #00d9ff 30%, #ffd91a 60%, #ff1f0d 100%); }
+.legend .ticks { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--muted); margin-top: 3px; }
+#help { bottom: calc(14px + env(safe-area-inset-bottom, 0px)); left: max(16px, env(safe-area-inset-left, 0px));
+  padding: 8px 12px; font-size: 12px; color: var(--muted); max-width: calc(100vw - 32px); }
+#help b { color: var(--ink); font-weight: 600; }
+kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--ink); }
+#labels { position: fixed; inset: 0; pointer-events: none; }
+.tag { position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px; border-radius: 50%;
+  background: var(--signal); border: 2px solid #fff; color: #fff; font: 600 12px/20px var(--mono); text-align: center; pointer-events: auto; }
+.tag .tip { position: absolute; left: 30px; top: 50%; transform: translateY(-50%); white-space: nowrap; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; font: 500 12px var(--body); display: none; }
+.tag:hover .tip { display: block; }
+#loading { position: fixed; inset: 0; display: grid; place-items: center; font: 500 16px var(--body); color: var(--muted); pointer-events: none; }
+#toggle { display: none; }
+#gate { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100vw - 32px)); padding: 20px; display: grid; gap: 10px; z-index: 5; border-left: 4px solid var(--signal); }
+#gate h2 { margin: 0; font: 600 26px/1.1 var(--display); }
+#gate p { margin: 0; color: var(--muted); }
+#gate input { font: 15px var(--body); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: rgba(0,0,0,0.3); color: var(--ink); }
+#gate button { text-align: center; background: rgba(255,122,26,0.2); border-color: var(--signal); }
+@media (max-width: 760px) {
+  #title { max-width: calc(100vw - 32px); padding: 10px 12px; }
+  #title h1 { font-size: 24px; }
+  #title .kv, #title .note { display: none; }
+  #rail { top: auto; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); width: auto;
+    left: max(16px, env(safe-area-inset-left, 0px)); max-height: 46%; }
+  #rail.closed > :not(#toggle) { display: none; }
+  #toggle { display: block; width: 100%; text-align: center; margin-bottom: 6px; }
+  #help { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
+</style>
+
+</head>
+<body>
+<canvas id="view" aria-label="Vista 3D della carrozza con le linee di flusso"></canvas>
+<div id="labels"></div>
+<div id="loading" hidden>Carico la carrozza…</div>
+<form id="gate" class="card"><h2>Aria nella carrozza</h2><p>Vista 3D riservata. Inserisci la password.</p><input id="pw" type="password" autocomplete="current-password" aria-label="Password" autofocus><button type="submit">Apri</button><p id="gatemsg" role="status"></p></form>
+
+<section id="title" class="card">
+  <h1>Aria nella carrozza</h1>
+  <p class="sub">Calcolo di prova del 30/11 in STAR-CCM+, vista 3D navigabile</p>
+  <dl class="kv">
+    <dt>Volume d'aria</dt><dd>129 m³, chiuso con 11 chiusure</dd>
+    <dt>Mesh</dt><dd>7,53 M celle, 40 mm + 2 prismi</dd>
+    <dt>Mandata</dt><dd>1,2 kg/s su apertura clima 1</dd>
+    <dt>Zona occupata</dt><dd>0,22 m/s medi, 71 % &lt; 0,25 m/s</dd>
+    <dt>Linee di flusso</dt><dd id="nlines">743</dd>
+  </dl>
+  <p class="note">Mandata di prova, non il caso di progetto. Le scie corrono alla velocità dell'aria (×3 di default).</p>
+</section>
+
+<aside id="rail" class="card">
+  <button id="toggle" type="button">Comandi</button>
+  <h2>Punti di vista</h2>
+  <div class="views" id="views"></div>
+  <button id="vr" type="button" hidden>Entra in VR</button>
+  <h2>Livelli</h2>
+  <div class="layers" id="layers"></div>
+  <div class="slider"><span>Opacità carrozza <output id="opv">100 %</output></span>
+    <input id="op" type="range" min="0.1" max="1" step="0.05" value="1"></div>
+  <h2>Linee di flusso</h2>
+  <div class="slider"><span>Mostra sopra <output id="minv">0,00 m/s</output></span>
+    <input id="min" type="range" min="0" max="1.5" step="0.02" value="0"></div>
+  <div class="slider"><span>Velocità delle scie <output id="animv">×3</output></span>
+    <input id="anim" type="range" min="0" max="10" step="0.5" value="3"></div>
+  <div class="legend"><div class="bar"></div><div class="ticks"><span>0</span><span>0,5</span><span>≥ 1 m/s</span></div></div>
+</aside>
+
+<div id="help" class="card"><b>Volo</b>: trascina per guardare, <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> per muoverti,
+  <kbd>Q</kbd><kbd>E</kbd> giù/su, <kbd>Shift</kbd> veloce, rotella avanti/indietro. <b>Orbita</b>: <kbd>O</kbd> alterna, tasto destro sposta.</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script>
+(() => {
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.xr.enabled = true;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a111d);
+scene.fog = new THREE.Fog(0x0a111d, 40, 110);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.02, 300);
+const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
+scene.add(new THREE.HemisphereLight(0xdde8ff, 0x1a1f28, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.4); sun.position.set(6, 14, 9); scene.add(sun);
+const fill = new THREE.DirectionalLight(0x9fc0ff, 0.8); fill.position.set(-10, 4, -8); scene.add(fill);
+const grid = new THREE.GridHelper(60, 60, 0x2a3a55, 0x172235); grid.position.set(-7.5, 0, 0); scene.add(grid);
+
+// ---- camera state: eye position, yaw/pitch, orbit target distance
+const cam = { p: new THREE.Vector3(-4, 6, 15), yaw: -2.0, pitch: -0.3, dist: 15, orbit: true };
+const dirOf = (yaw, pitch) => new THREE.Vector3(Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw));
+function lookFrom(p, t) {
+  const d = t.clone().sub(p); cam.dist = d.length(); d.normalize();
+  cam.p.copy(p); cam.pitch = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1)); cam.yaw = Math.atan2(d.z, d.x);
+}
+const target = () => cam.p.clone().add(dirOf(cam.yaw, cam.pitch).multiplyScalar(cam.dist));
+
+// viewpoints in three.js axes: x along the car, y up, z = -y(STAR). Floor ~0.94 m, eye 1.6 m above it.
+const VIEWS = [
+  ['Esterno', [-1, 11, 17], [-7.5, 1.4, 0], true],
+  ['Dall\'alto', [-7.5, 22, 0.02], [-7.5, 1.5, 0], true],
+  ['Salone', [-17.6, 2.5, 0.6], [-6, 2.1, -0.2], false],
+  ['Mandata clima', [-12.5, 2.3, 1.2], [-16.7, 3.1, 0], false],
+  ['Lungo il soffitto', [-1.5, 2.95, -0.9], [-12, 2.9, 0.5], false],
+  ['Cabina', [-0.6, 2.4, 0.3], [3.3, 2.0, 0], false],
+];
+const TOUR = [
+  [[-1, 11, 17], [-7.5, 1.4, 0]], [[-16, 5, 9], [-10, 1.8, 0]], [[-21, 3.2, 2.5], [-14, 2.4, 0]],
+  [[-17.6, 2.5, 0.6], [-10, 2.3, 0]], [[-12.5, 2.3, 1.0], [-16.7, 3.0, 0]], [[-9, 2.4, -0.8], [-3, 2.2, 0.3]],
+  [[-4, 2.6, 0.4], [1.5, 2.2, 0]], [[-0.4, 2.4, 0.2], [3.3, 2.0, 0]], [[2.5, 6, 9], [-6, 1.5, 0]], [[-1, 11, 17], [-7.5, 1.4, 0]],
+].map(([a, b]) => [new THREE.Vector3(...a), new THREE.Vector3(...b)]);
+
+let tween = null, tour = null;
+function flyTo(p, t, orbit, ms = 1600) {
+  tour = null; setTourBtn();
+  tween = { p0: cam.p.clone(), t0: target(), p1: new THREE.Vector3(...p), t1: new THREE.Vector3(...t), orbit, start: performance.now(), ms };
+}
+const ease = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+
+// ---- UI: viewpoints
+const viewsEl = document.getElementById('views');
+VIEWS.forEach(([name, p, t, orbit]) => {
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
+  b.onclick = () => flyTo(p, t, orbit); viewsEl.appendChild(b);
+});
+const tourBtn = document.createElement('button'); tourBtn.type = 'button'; tourBtn.className = 'wide';
+const setTourBtn = () => { tourBtn.textContent = tour ? 'Ferma il giro' : 'Giro guidato (45 s)'; tourBtn.classList.toggle('on', !!tour); };
+tourBtn.onclick = () => {
+  if (tour) { tour = null; } else {
+    tween = null;
+    tour = { pc: new THREE.CatmullRomCurve3(TOUR.map(x => x[0])), tc: new THREE.CatmullRomCurve3(TOUR.map(x => x[1])), start: performance.now(), ms: 45000 };
+    cam.orbit = false;
+  }
+  setTourBtn();
+};
+setTourBtn(); viewsEl.appendChild(tourBtn);
+const modeBtn = document.createElement('button'); modeBtn.type = 'button'; modeBtn.className = 'wide';
+const setModeBtn = () => { modeBtn.textContent = cam.orbit ? 'Modalità: orbita (O per volo)' : 'Modalità: volo (O per orbita)'; };
+modeBtn.onclick = () => toggleMode(); viewsEl.appendChild(modeBtn);
+function toggleMode() { if (!cam.orbit) cam.dist = Math.max(2, Math.min(cam.dist, 6)); cam.orbit = !cam.orbit; setModeBtn(); }
+setModeBtn();
+document.getElementById('toggle').onclick = () => document.getElementById('rail').classList.toggle('closed');
+if (innerWidth <= 760) document.getElementById('rail').classList.add('closed');
+
+// ---- input
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'o') { toggleMode(); return; }
+  if ('wasdqe'.includes(k) || k === 'shift' || k.startsWith('arrow')) { keys.add(k); tour = null; tween = null; setTourBtn(); if (cam.orbit && k !== 'shift') { cam.orbit = false; setModeBtn(); } }
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+addEventListener('blur', () => keys.clear());
+const ptrs = new Map(); let pinch = 0;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button, shift: e.shiftKey }); canvas.classList.add('drag'); tour = null; tween = null; setTourBtn(); });
+canvas.addEventListener('pointerup', e => { ptrs.delete(e.pointerId); pinch = 0; if (!ptrs.size) canvas.classList.remove('drag'); });
+canvas.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); pinch = 0; });
+canvas.addEventListener('pointermove', e => {
+  const s = ptrs.get(e.pointerId); if (!s) return;
+  const dx = e.clientX - s.x, dy = e.clientY - s.y; s.x = e.clientX; s.y = e.clientY;
+  if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinch) dolly((d - pinch) * 0.02); pinch = d; return;
+  }
+  if (s.b === 2 || s.b === 1 || s.shift) {           // pan
+    const k = (cam.orbit ? cam.dist : 3) * 0.0016;
+    const f = dirOf(cam.yaw, cam.pitch), r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize(), u = new THREE.Vector3().crossVectors(r, f);
+    cam.p.addScaledVector(r, -dx * k).addScaledVector(u, dy * k); return;
+  }
+  const t = target();
+  cam.yaw += dx * 0.0045; cam.pitch = THREE.MathUtils.clamp(cam.pitch - dy * 0.0045, -1.5, 1.5);
+  if (cam.orbit) cam.p.copy(t).addScaledVector(dirOf(cam.yaw, cam.pitch), -cam.dist);
+});
+function dolly(a) {
+  const f = dirOf(cam.yaw, cam.pitch);
+  if (cam.orbit) { const t = target(); cam.dist = THREE.MathUtils.clamp(cam.dist * Math.exp(-a * 0.25), 0.5, 80); cam.p.copy(t).addScaledVector(f, -cam.dist); }
+  else cam.p.addScaledVector(f, a * 0.5);
+}
+canvas.addEventListener('wheel', e => { e.preventDefault(); tour = null; tween = null; setTourBtn(); dolly(-Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY) / 100, 3)); }, { passive: false });
+
+// ---- materials
+const clay = new THREE.MeshStandardMaterial({ color: 0x9ea7b3, roughness: 0.75, metalness: 0.05, flatShading: true, side: THREE.DoubleSide });
+const cabM = new THREE.MeshStandardMaterial({ color: 0x5d6672, roughness: 0.7, flatShading: true, side: THREE.DoubleSide });
+const airM = new THREE.MeshStandardMaterial({ color: 0x1e64ff, emissive: 0x0a3aa8, emissiveIntensity: 0.6, roughness: 0.3, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, flatShading: true });
+const boxM = new THREE.MeshStandardMaterial({ color: 0xff7a1a, emissive: 0xff5a00, emissiveIntensity: 0.5, transparent: true, opacity: 0.45, depthWrite: false });
+const lineM = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 }, uMin: { value: 0 } },
+  vertexShader: `attribute float spd; attribute float tof; varying float vS; varying float vT;
+    void main(){ vS = spd; vT = tof; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `uniform float uTime; uniform float uMin; varying float vS; varying float vT;
+    vec3 cmap(float t){ t = clamp(t,0.0,1.0);
+      vec3 a = vec3(0.05,0.25,1.0), b = vec3(0.0,0.85,1.0), c = vec3(1.0,0.85,0.1), d = vec3(1.0,0.12,0.05);
+      if (t < 0.3) return mix(a,b,t/0.3); if (t < 0.6) return mix(b,c,(t-0.3)/0.3); return mix(c,d,(t-0.6)/0.4); }
+    void main(){ if (vS < uMin) discard;
+      float ph = fract((vT - uTime) / 2.5);
+      float glow = smoothstep(0.80, 0.985, ph) * (1.0 - smoothstep(0.985, 1.0, ph));
+      vec3 col = cmap(vS);
+      gl_FragColor = vec4(col * (0.55 + 2.2 * glow), 0.22 + 0.78 * glow); }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+});
+const layers = {};
+
+// ---- load data
+// packed geometry (export_web.py), encrypted: salt(16) | iv(12) | AES-GCM ciphertext; key = PBKDF2(password)
+const gate = document.getElementById('gate'), pw = document.getElementById('pw'), gmsg = document.getElementById('gatemsg');
+const encP = fetch('coach.enc').then(r => { if (!r.ok) throw new Error('coach.enc ' + r.status); return r.arrayBuffer(); });
+encP.catch(() => {});
+new Promise(resolve => {
+  gate.addEventListener('submit', async e => {
+    e.preventDefault(); gmsg.textContent = 'Verifico…';
+    let enc;
+    try { enc = new Uint8Array(await encP); } catch (err) { gmsg.textContent = 'Dati non raggiungibili: ' + err.message; return; }
+    try {
+      const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw.value), 'PBKDF2', false, ['deriveKey']);
+      const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: enc.slice(0, 16), iterations: 600000, hash: 'SHA-256' },
+        km, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      const buf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: enc.slice(16, 28) }, key, enc.slice(28));
+      gate.hidden = true; document.getElementById('loading').hidden = false; resolve(buf);
+    } catch (err) { gmsg.textContent = 'Password errata.'; pw.select(); }
+  });
+}).then(buf => {
+  const hlen = new Uint32Array(buf, 0, 1)[0];
+  const H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
+  const base = 4 + hlen, lo = new THREE.Vector3(...H.bbox[0]), sz = new THREE.Vector3(...H.bbox[1]).sub(lo);
+  const mk = (name, mat, visible, label, sw) => {
+    const m = H.meshes[name], g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Uint16Array(buf, base + m.pos, m.nv * 3), 3, true));
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, base + m.idx, m.ni), 1));
+    const o = new THREE.Mesh(g, mat); o.position.copy(lo); o.scale.copy(sz); o.visible = visible; o.frustumCulled = false;
+    scene.add(o); layers[name] = { obj: o, label, sw };
+  };
+  mk('shell', clay, true, 'Carrozza (pareti, sedili)', '#9ea7b3');
+  mk('roof', clay, false, 'Tetto', '#9ea7b3');
+  mk('cab', cabM, true, 'Cabina di guida', '#5d6672');
+  mk('air', airM, false, "Volume d'aria (129 m³)", '#1e64ff');
+  // closures
+  const NAMES = ['Intercomunicante, fine salone', 'Lastra sotto il pavimento', 'Apertura clima 1 (mandata)', 'Apertura clima 2 (ripresa)',
+    'Fianco cabina, destro', 'Fianco cabina, sinistro', 'Tetto cabina', 'Fronte cabina', 'Piastra di raccordo, destra',
+    'Piastra di raccordo, sinistra', 'Piastra sul gradino del tetto'];
+  const boxes = new THREE.Group(), tags = [], labelsEl = document.getElementById('labels');
+  H.boxes.forEach(([x, y, z, dx, dy, dz], i) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(dx, dy, dz), boxM); b.position.set(x, y, z); boxes.add(b);
+    const el = document.createElement('div'); el.className = 'tag'; el.textContent = i + 1;
+    const tip = document.createElement('span'); tip.className = 'tip'; tip.textContent = NAMES[i] || ''; el.appendChild(tip);
+    labelsEl.appendChild(el); tags.push([new THREE.Vector3(x, y, z), el]);
+  });
+  boxes.visible = false; scene.add(boxes); layers.boxes = { obj: boxes, label: 'Le 11 chiusure', sw: '#ff7a1a', tags };
+  // streamlines: dequantise, segment index, time of flight along each line
+  const L = H.lines, q = new Uint16Array(buf, base + L.pos, L.np * 3), sp8 = new Uint8Array(buf, base + L.spd, L.np), offs = new Uint32Array(buf, base + L.offs, L.nl + 1);
+  const pos = new Float32Array(L.np * 3), spd = new Float32Array(L.np), tof = new Float32Array(L.np);
+  for (let i = 0; i < L.np; i++) {
+    pos[3 * i] = lo.x + q[3 * i] / 65535 * sz.x; pos[3 * i + 1] = lo.y + q[3 * i + 1] / 65535 * sz.y; pos[3 * i + 2] = lo.z + q[3 * i + 2] / 65535 * sz.z;
+    spd[i] = sp8[i] / 50;
+  }
+  const idx = [];
+  for (let l = 0; l < L.nl; l++) {
+    tof[offs[l]] = Math.random() * 2.5;
+    for (let k = offs[l] + 1; k < offs[l + 1]; k++) {
+      const ds = Math.hypot(pos[3 * k] - pos[3 * k - 3], pos[3 * k + 1] - pos[3 * k - 2], pos[3 * k + 2] - pos[3 * k - 1]);
+      tof[k] = tof[k - 1] + ds / Math.max(0.5 * (spd[k] + spd[k - 1]), 0.02);
+      idx.push(k - 1, k);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('spd', new THREE.BufferAttribute(spd, 1)); g.setAttribute('tof', new THREE.BufferAttribute(tof, 1));
+  g.setIndex(idx);
+  const lines = new THREE.LineSegments(g, lineM); lines.frustumCulled = false; scene.add(lines);
+  layers.lines = { obj: lines, label: `Linee di flusso (${L.nl})`, sw: '#00d9ff' };
+  document.getElementById('nlines').textContent = `${L.nl}, dal calcolo di prova`;
+  buildLayers(); document.getElementById('loading').hidden = true;
+}).catch(err => { document.getElementById('loading').textContent = 'Non riesco a caricare la carrozza: ' + err.message; });
+
+function buildLayers() {
+  const el = document.getElementById('layers');
+  for (const [key, L] of Object.entries(layers)) {
+    const lab = document.createElement('label'); const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.id = 'ly-' + key; cb.checked = L.obj.visible;
+    cb.onchange = () => { L.obj.visible = cb.checked; };
+    const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = L.sw;
+    lab.append(cb, sw, document.createTextNode(L.label)); el.appendChild(lab);
+  }
+}
+const op = document.getElementById('op'), opv = document.getElementById('opv');
+op.oninput = () => { const v = +op.value; clay.opacity = cabM.opacity = v; clay.transparent = cabM.transparent = v < 0.99; clay.depthWrite = cabM.depthWrite = v >= 0.99; clay.needsUpdate = cabM.needsUpdate = true; opv.textContent = Math.round(v * 100) + ' %'; };
+const mn = document.getElementById('min'), mnv = document.getElementById('minv');
+mn.oninput = () => { lineM.uniforms.uMin.value = +mn.value; mnv.textContent = (+mn.value).toFixed(2).replace('.', ',') + ' m/s'; };
+const an = document.getElementById('anim'), anv = document.getElementById('animv');
+let animK = 3; an.oninput = () => { animK = +an.value; anv.textContent = animK ? '×' + String(animK).replace('.', ',') : 'ferme'; };
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) { animK = 0; an.value = 0; anv.textContent = 'ferme'; }
+
+// ---- VR (only where the browser and the frame allow it): stand in the saloon, trigger = next standpoint
+const vrBtn = document.getElementById('vr');
+const VR_SPOTS = [[-16.5, 0.94, 0.3, -Math.PI / 2], [-12.5, 0.94, -0.5, -Math.PI / 2], [-7, 0.94, 0.4, Math.PI / 2], [-1.0, 0.94, 0, -Math.PI / 2], [-7.5, 3.6, 7, 0]];
+let vrSpot = 0, saved = null;
+const placeRig = () => { const s = VR_SPOTS[vrSpot]; rig.position.set(s[0], s[1], s[2]); rig.rotation.set(0, s[3], 0); };
+if (navigator.xr && navigator.xr.isSessionSupported) {
+  navigator.xr.isSessionSupported('immersive-vr').then(ok => { vrBtn.hidden = !ok; }).catch(() => {});
+}
+vrBtn.onclick = async () => {
+  try {
+    const s = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+    saved = { p: camera.position.clone(), q: camera.quaternion.clone() };
+    renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s);
+    vrSpot = 0; placeRig(); vrBtn.textContent = 'In VR: grilletto = prossimo punto';
+    s.addEventListener('end', () => { rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); if (saved) { camera.position.copy(saved.p); camera.quaternion.copy(saved.q); } vrBtn.textContent = 'Entra in VR'; });
+  } catch (e) { vrBtn.textContent = 'VR non disponibile qui'; }
+};
+for (let i = 0; i < 2; i++) renderer.xr.getController(i).addEventListener('select', () => { vrSpot = (vrSpot + 1) % VR_SPOTS.length; placeRig(); });
+
+// ---- loop
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+const clock = new THREE.Clock(); let simT = 0;
+const v2 = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1), now = performance.now();
+  simT += dt * animK; lineM.uniforms.uTime.value = simT;
+  if (!renderer.xr.isPresenting) {
+    if (tween) {
+      const k = ease(Math.min(1, (now - tween.start) / tween.ms));
+      lookFrom(tween.p0.clone().lerp(tween.p1, k), tween.t0.clone().lerp(tween.t1, k));
+      if (k >= 1) { cam.orbit = tween.orbit; setModeBtn(); tween = null; }
+    } else if (tour) {
+      const k = (now - tour.start) / tour.ms;
+      if (k >= 1) { tour = null; setTourBtn(); } else { const s = ease(k) * 0.3 + k * 0.7; lookFrom(tour.pc.getPoint(s), tour.tc.getPoint(s)); }
+    }
+    if (keys.size) {
+      const sp = (keys.has('shift') ? 6 : 1.8) * dt, f = dirOf(cam.yaw, cam.pitch), r = new THREE.Vector3(-Math.sin(cam.yaw), 0, Math.cos(cam.yaw));
+      if (keys.has('w') || keys.has('arrowup')) cam.p.addScaledVector(f, sp);
+      if (keys.has('s') || keys.has('arrowdown')) cam.p.addScaledVector(f, -sp);
+      if (keys.has('d') || keys.has('arrowright')) cam.p.addScaledVector(r, sp);
+      if (keys.has('a') || keys.has('arrowleft')) cam.p.addScaledVector(r, -sp);
+      if (keys.has('e')) cam.p.y += sp; if (keys.has('q')) cam.p.y -= sp;
+    }
+    camera.position.copy(cam.p); camera.lookAt(v2.copy(cam.p).add(dirOf(cam.yaw, cam.pitch)));
+  }
+  renderer.render(scene, camera);
+  const B = layers.boxes;
+  if (B) B.tags.forEach(([p, el]) => {
+    v2.copy(p).project(camera);
+    const vis = B.obj.visible && !renderer.xr.isPresenting && v2.z < 1 && Math.abs(v2.x) < 1.05 && Math.abs(v2.y) < 1.05;
+    el.hidden = !vis;
+    if (vis) { el.style.left = ((v2.x + 1) / 2 * innerWidth) + 'px'; el.style.top = ((1 - v2.y) / 2 * innerHeight) + 'px'; }
+  });
+});
+lookFrom(new THREE.Vector3(-1, 11, 17), new THREE.Vector3(-7.5, 1.4, 0)); cam.orbit = true; setModeBtn();
+})();
+</script>
+
+</body>
+</html>
